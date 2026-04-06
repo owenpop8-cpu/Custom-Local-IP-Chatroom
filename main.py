@@ -29,7 +29,7 @@ def recv_exact(sock, n):
 def ecdh(sock):
 
     private_key = X25519PrivateKey.generate()
-    publickey_bytes = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat)
+    publickey_bytes = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
 
     sock.sendall(publickey_bytes)
     peer_public_bytes = recv_exact(sock, 32)
@@ -133,8 +133,13 @@ print("Performing key exchange...")
 key = ecdh(sock)
 print("Encryption established")
 
-send_framed(sock, encyrpt(key, name))
-peer_name = decrypt(key, recv_framed(sock))
+if peer_ip:
+    send_framed(sock, encyrpt(key, name))
+    peer_name = decrypt(key, recv_framed(sock))
+else:
+    peer_name = decrypt(key, recv_framed(sock))
+    send_framed(sock, encyrpt(key, name))
+
 print(f"Connected! Now chatting with {peer_name}")
 
 t = threading.Thread(target=recv, args=(sock, peer_name, key))
