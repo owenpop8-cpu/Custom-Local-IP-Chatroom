@@ -1,6 +1,12 @@
 import socket
 import threading
 import os
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 
 PORT = 5555
 
@@ -10,6 +16,52 @@ def self_ip():
     ip = s.getsockname()[0]
     s.close()
     return ip
+
+def recv_exact(sock, n):
+    data = b""
+    while len(data) < n:
+        chunck = sock.recv(n - len(data))
+        if not chunck:
+            raise ConnectionError("Connection closed during key exchange")
+        data += chunck
+    return data
+
+def ecdh(sock):
+
+    private_key = X25519PrivateKey.generate()
+    publickey_bytes = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat)
+
+    sock.sendall(publickey_bytes)
+    peer_public_bytes = recv_exact(sock, 32)
+
+    peer_public_key = X25519PublicKey.from_public_bytes(peer_public_bytes)
+    shared_sec = private_key.exchange(peer_public_key)
+
+    aes_key = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=None,
+        info=b"chatroom"
+    ).derive(shared_sec)
+
+    return aes_key
+
+def encyrpt(key, plaintext):
+    nonce = os.urandom(12)
+    ciphertext = AESGCM(key).encrypt(nonce, plaintext.encode(), None)
+    return nonce + ciphertext
+
+def decrypt(key, data):
+    nonce, ciphertext = data[:12], data[12:]
+    return AESGCM(key).decrypt(nonce, ciphertext, None).decode()
+
+def send_framed(sock, data):
+    sock.sendall(len(data).to_bytes(4, "big") + data)
+
+def recv_framed(sock):
+    length = int.from_bytes(recv_exact(sock, 4), "big")
+    return recv_exact(sock, length)
+   
 
 
 def connect(peer_ip):
@@ -38,30 +90,31 @@ def connect(peer_ip):
 
     
 
-def recv(sock, peer_name):
+def recv(sock, peer_name, key):
     while True:
         try:
-            data = sock.recv(4096)
+            data = recv_framed(sock)
             if not data:
                 print("Peer has disconnected")
                 os._exit(0)
-            print(f"\r{peer_name}: {data.decode()}")
+            message = decrypt(key, data)
+            print(f"\r{peer_name}: {message}")
             print("> ", end="", flush=True)
         except OSError:
             os._exit(0)
      
 
 
-def send(sock):
+def send(sock, key):
     try:
         while True:
             msg = input("> ")
-            sock.sendall(msg.encode())
+            send_framed(sock, encyrpt(key, msg))
     except KeyboardInterrupt:
         print("Exiting...")
         sock.close()
     except OSError:
-        print("Connection Lost, exiting...")
+        print("Connection lost, exiting...")
         exit()
 
 print("Welcome to O Chat Rooms, the most local way of chatting. ")
@@ -76,13 +129,16 @@ sock = connect(peer_ip)
 if sock is None:
     exit()
 
-sock.sendall(name.encode())
-peer_name = sock.recv(4096).decode()
+print("Performing key exchange...")
+key = ecdh(sock)
+print("Encryption established")
+
+send_framed(sock, encyrpt(key, name))
+peer_name = decrypt(key, recv_framed(sock))
 print(f"Connected! Now chatting with {peer_name}")
 
-t = threading.Thread(target=recv, args=(sock, peer_name))
+t = threading.Thread(target=recv, args=(sock, peer_name, key))
 t.daemon = True
 t.start()
 
-send(sock)
-
+send(sock, key)
