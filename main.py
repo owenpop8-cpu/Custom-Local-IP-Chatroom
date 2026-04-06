@@ -13,15 +13,16 @@ def self_ip():
 
 
 def connect(peer_ip):
-    try:
-        if peer_ip:
-
+    
+    if peer_ip:
+        try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.connect((peer_ip, PORT))
             return sock
-    except ConnectionRefusedError:
-        print("Could not connect, is your peer running the script?")
-        exit()
+        except ConnectionRefusedError:
+            print("Could not connect, is your peer running the script?")
+            exit()
+    
     else:
         try:
             server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
