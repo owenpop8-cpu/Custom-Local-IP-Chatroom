@@ -45,7 +45,8 @@ def recv(sock, peer_name):
             if not data:
                 print("Peer has disconnected")
                 os._exit(0)
-            print(f"{peer_name}: {data.decode()}")
+            print(f"\r{peer_name}: {data.decode()}")
+            print("> ", end="", flush=True)
         except OSError:
             os._exit(0)
      
